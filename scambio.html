@@ -3,9 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Scambio Rapido File Grossi (Linux ↔ Mac)</title>
-  <!-- CDN principale (jsDelivr è più veloce e affidabile di unpkg) -->
-  <script src="https://jsdelivr.net"></script>
+  <title>Scambio Rapido Linux ↔ Mac</title>
+  <script src="https://unpkg.com"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -73,28 +72,28 @@
 
   <div class="card">
     <h2>1. Configura questo dispositivo</h2>
-    <div id="status" class="status">Stato: Disconnesso</div>
+    <div id="status" class="status">Stato: Pronto (inserisci un nome)</div>
     
-    <input type="text" id="myId" placeholder="Es. linux-casa-8842 (usa un nome unico)">
-    <input type="password" id="pin" placeholder="PIN segreto comune (es. 1234)" value="1234">
-    <button id="btnStart" onclick="avviaPeer()">Attiva Dispositivo</button>
+    <input type="text" id="myId" placeholder="Es. linux-ggregh-1">
+    <input type="password" id="pin" placeholder="PIN segreto (es. 1234)" value="1234">
+    <button id="btnStart" type="button">Attiva Dispositivo</button>
   </div>
 
   <div class="card" id="connectBox" style="display:none;">
     <h2>2. Connetti all'altro dispositivo</h2>
-    <input type="text" id="remoteId" placeholder="Nome esatto dell'altro PC">
-    <button onclick="connettiPeer()">Connetti</button>
+    <input type="text" id="remoteId" placeholder="Es. mac-ggregh-1">
+    <button id="btnConnect" type="button">Connetti</button>
   </div>
 
   <div class="card" id="transferBox" style="display:none;">
     <h2>3. Invia Testo o File Grossi</h2>
     <textarea id="textInput" rows="2" placeholder="Scrivi o incolla un link/testo..."></textarea>
-    <button onclick="inviaTesto()">Invia Testo</button>
+    <button id="btnSendText" type="button">Invia Testo</button>
     
     <hr style="margin: 20px 0; border: 0; border-top: 1px solid #eee;">
     
     <input type="file" id="fileInput">
-    <button id="btnSendFile" onclick="inviaFile()">Invia File</button>
+    <button id="btnSendFile" type="button">Invia File</button>
 
     <div id="progressContainer" style="display:none; margin-top:15px;">
       <progress id="progressBar" value="0" max="100"></progress>
@@ -138,50 +137,60 @@
       return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
     }
 
+    // Collega i pulsanti via EventListener
+    document.getElementById('btnStart').addEventListener('click', avviaPeer);
+    document.getElementById('btnConnect').addEventListener('click', connettiPeer);
+    document.getElementById('btnSendText').addEventListener('click', inviaTesto);
+    document.getElementById('btnSendFile').addEventListener('click', inviaFile);
+
     function avviaPeer() {
-      // Controllo se la libreria PeerJS è stata caricata correttamente
       if (typeof Peer === 'undefined') {
-        aggiornaStato("Errore: Libreria PeerJS non caricata. Controlla internet o disattiva l'ad-blocker.", "error");
+        aggiornaStato("Errore: Libreria PeerJS non caricata. Disattiva eventuali AdBlock.", "error");
         return;
       }
 
       const myId = document.getElementById('myId').value.trim();
-      if (!myId) return alert("Inserisci un nome per questo dispositivo!");
+      if (!myId) {
+        alert("Inserisci un nome per questo dispositivo!");
+        return;
+      }
 
-      aggiornaStato("Connessione al server PeerJS in corso...");
+      aggiornaStato("Connessione al server in corso...");
       document.getElementById('btnStart').disabled = true;
 
-      // Configurazione esplicita del server pubblico PeerJS
-      peer = new Peer(myId, {
-        host: '://peerjs.com',
-        port: 443,
-        secure: true,
-        debug: 2
-      });
+      try {
+        peer = new Peer(myId);
 
-      peer.on('open', (id) => {
-        aggiornaStato(`Online come "${id}". In attesa di connessione...`);
-        document.getElementById('connectBox').style.display = 'block';
-      });
+        peer.on('open', (id) => {
+          aggiornaStato(`Online come "${id}". In attesa di connessione...`);
+          document.getElementById('connectBox').style.display = 'block';
+        });
 
-      peer.on('connection', (incomingConn) => {
-        conn = incomingConn;
-        configuraConnessione(false);
-      });
+        peer.on('connection', (incomingConn) => {
+          conn = incomingConn;
+          configuraConnessione(false);
+        });
 
-      peer.on('error', (err) => {
+        peer.on('error', (err) => {
+          document.getElementById('btnStart').disabled = false;
+          if (err.type === 'unavailable-id') {
+            aggiornaStato(`Il nome "${myId}" è già occupato! Scegline un altro.`, "error");
+          } else {
+            aggiornaStato(`Errore (${err.type}): ${err.message}`, "error");
+          }
+        });
+      } catch (e) {
         document.getElementById('btnStart').disabled = false;
-        if (err.type === 'unavailable-id') {
-          aggiornaStato(`Il nome "${myId}" è già in uso da qualcun altro! Scegline uno più lungo.`, "error");
-        } else {
-          aggiornaStato(`Errore (${err.type}): ${err.message}`, "error");
-        }
-      });
+        aggiornaStato("Errore JS: " + e.message, "error");
+      }
     }
 
     function connettiPeer() {
       const remoteId = document.getElementById('remoteId').value.trim();
-      if (!remoteId) return alert("Inserisci il nome dell'altro dispositivo!");
+      if (!remoteId) {
+        alert("Inserisci il nome dell'altro dispositivo!");
+        return;
+      }
 
       aggiornaStato(`Ricerca di "${remoteId}" in corso...`);
       conn = peer.connect(remoteId, { reliable: true });
@@ -276,7 +285,7 @@
     async function inviaFile() {
       const fileInput = document.getElementById('fileInput');
       const btnSend = document.getElementById('btnSendFile');
-      const file = fileInput.files;
+      const file = fileInput.files[0]; // Corretto: aggiunto [0]
       if (!file || !conn) return;
 
       btnSend.disabled = true;
@@ -293,12 +302,3 @@
 
       while (offset < file.size) {
         while (dataChannel && dataChannel.bufferedAmount > MAX_BUFFER) {
-          await new Promise(resolve => setTimeout(resolve, 10));
-        }
-
-        const slice = file.slice(offset, offset + CHUNK_SIZE);
-        const buffer = await slice.arrayBuffer();
-        
-        conn.send(buffer);
-        offset += buffer.byteLength;
-
