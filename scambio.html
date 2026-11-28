@@ -3,67 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Scambio Blindato Linux ↔ Mac (AES-256 + WebRTC)</title>
+  <title>Scambio Rapido Linux ↔ Mac (PeerJS)</title>
   <script src="https://unpkg.com"></script>
   <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      max-width: 600px;
-      margin: 40px auto;
-      padding: 20px;
-      background: #f4f6f8;
-      color: #222;
-    }
-    .card {
-      background: white;
-      padding: 20px;
-      border-radius: 12px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-      margin-bottom: 20px;
-    }
+    body { font-family: -apple-system, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; background: #f4f6f8; color: #222; }
+    .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
     h2 { margin-top: 0; font-size: 1.2rem; }
-    input, textarea, button {
-      width: 100%;
-      padding: 10px;
-      margin: 8px 0;
-      border-radius: 8px;
-      border: 1px solid #ccc;
-      box-sizing: border-box;
-      font-size: 1rem;
-    }
-    button {
-      background: #0066cc;
-      color: white;
-      border: none;
-      font-weight: bold;
-      cursor: pointer;
-    }
+    input, textarea, button { width: 100%; padding: 10px; margin: 8px 0; border-radius: 8px; border: 1px solid #ccc; box-sizing: border-box; font-size: 1rem; }
+    button { background: #0066cc; color: white; border: none; font-weight: bold; cursor: pointer; }
     button:hover { background: #0052a3; }
     button:disabled { background: #aaa; cursor: not-allowed; }
-    .status {
-      padding: 10px;
-      border-radius: 8px;
-      background: #eef2f5;
-      font-weight: 500;
-      margin-bottom: 15px;
-    }
+    .status { padding: 10px; border-radius: 8px; background: #eef2f5; font-weight: 500; margin-bottom: 15px; }
     .connected { background: #d4edda; color: #155724; }
     .error { background: #f8d7da; color: #721c24; }
-    .item {
-      background: #f9f9f9;
-      border-left: 4px solid #0066cc;
-      padding: 10px;
-      margin: 10px 0;
-      border-radius: 4px;
-      word-break: break-all;
-    }
-    .copy-btn {
-      width: auto;
-      padding: 4px 10px;
-      font-size: 0.85rem;
-      margin-top: 5px;
-      background: #444;
-    }
+    .item { background: #f9f9f9; border-left: 4px solid #0066cc; padding: 10px; margin: 10px 0; border-radius: 4px; word-break: break-all; }
+    .copy-btn { width: auto; padding: 4px 10px; font-size: 0.85rem; margin-top: 5px; background: #444; }
     progress { width: 100%; height: 18px; margin-top: 8px; }
     .progress-info { font-size: 0.85rem; color: #555; margin-top: 4px; }
   </style>
@@ -71,27 +25,26 @@
 <body>
 
   <div class="card">
-    <h2>1. Entra nella stanza cifrata</h2>
-    <div id="status" class="status">Stato: Disconnesso</div>
-    
-    <input type="text" id="roomName" placeholder="Nome stanza (es. ggregh-casa)">
-    <input type="password" id="secretKey" placeholder="Password di cifratura AES-256">
-    <button id="btnJoin" type="button">Entra e Collega</button>
-    <p style="font-size: 0.85rem; color: #666; margin-bottom: 0;">
-      Usa la <strong>stessa stanza e password</strong> su Linux e Mac.
-    </p>
+    <h2>1. Configura questo dispositivo</h2>
+    <div id="status" class="status">Stato: Pronto (inserisci un nome)</div>
+    <input type="text" id="myId" placeholder="Il tuo nome (es. linux-ggregh-1)">
+    <input type="password" id="pin" placeholder="PIN segreto (es. 1234)" value="1234">
+    <button id="btnStart" type="button">Attiva Dispositivo</button>
+  </div>
+
+  <div class="card" id="connectBox" style="display:none;">
+    <h2>2. Connetti all'altro dispositivo</h2>
+    <input type="text" id="remoteId" placeholder="Nome dell'altro PC (es. mac-ggregh-1)">
+    <button id="btnConnect" type="button">Connetti</button>
   </div>
 
   <div class="card" id="transferBox" style="display:none;">
-    <h2>2. Invia Testo o File Grossi</h2>
+    <h2>3. Invia Testo o File Grossi</h2>
     <textarea id="textInput" rows="2" placeholder="Scrivi o incolla un link/testo..."></textarea>
     <button id="btnSendText" type="button">Invia Testo</button>
-    
     <hr style="margin: 20px 0; border: 0; border-top: 1px solid #eee;">
-    
     <input type="file" id="fileInput">
     <button id="btnSendFile" type="button">Invia File</button>
-
     <div id="progressContainer" style="display:none; margin-top:15px;">
       <progress id="progressBar" value="0" max="100"></progress>
       <div id="progressText" class="progress-info">0%</div>
@@ -104,13 +57,9 @@
   </div>
 
   <script>
-    const clientId = 'peer_' + Math.random().toString(36).substring(2, 10);
-    let mqttClient = null;
-    let pc = null;
-    let dataChannel = null;
-    let topic = '';
-    let cryptoKey = null;
-
+    let peer = null;
+    let conn = null;
+    let isAuthenticated = false;
     const CHUNK_SIZE = 64 * 1024; 
     const MAX_BUFFER = 1024 * 1024; 
     let incomingFile = { name: '', mime: '', size: 0, receivedBytes: 0, chunks: [] };
@@ -123,165 +72,183 @@
       statusEl.className = "status" + (tipo === 'connected' ? ' connected' : tipo === 'error' ? ' error' : '');
     }
 
-    function aggiornaProgresso(percentuale, testo) {
+    function aggiornaProgresso(perc, testo) {
       document.getElementById('progressContainer').style.display = 'block';
-      document.getElementById('progressBar').value = percentuale;
+      document.getElementById('progressBar').value = perc;
       document.getElementById('progressText').textContent = testo;
     }
 
-    function formattaDimensione(bytes) {
+    function formattaDim(bytes) {
       if (bytes < 1024) return bytes + ' B';
-      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-      if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-      return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+      if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+      if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+      return (bytes / 1073741824).toFixed(2) + ' GB';
     }
+    // --- FINE PARTE 1 ---
 
-    // --- FUNZIONI DI CIFRATURA AES-256-GCM (WEB CRYPTO API) ---
-    async function derivaChiave(password, saltText) {
-      const enc = new TextEncoder();
-      const keyMaterial = await crypto.subtle.importKey(
-        "raw", enc.encode(password), { name: "PBKDF2" }, false, ["deriveKey"]
-      );
-      return crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt: enc.encode(saltText), iterations: 100000, hash: "SHA-256" },
-        keyMaterial,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["encrypt", "decrypt"]
-      );
-    }
-
-    async function cifraDati(oggetto) {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const encoded = new TextEncoder().encode(JSON.stringify(oggetto));
-      const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, cryptoKey, encoded);
-      
-      // Unisce IV e dati cifrati in Base64
-      const combined = new Uint8Array(iv.length + ciphertext.byteLength);
-      combined.set(iv);
-      combined.set(new Uint8Array(ciphertext), iv.length);
-      return btoa(String.fromCharCode(...combined));
-    }
-
-    async function decifraDati(base64Str) {
-      const combined = Uint8Array.from(atob(base64Str), c => c.charCodeAt(0));
-      const iv = combined.slice(0, 12);
-      const ciphertext = combined.slice(12);
-      const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, cryptoKey, ciphertext);
-      return JSON.parse(new TextDecoder().decode(decrypted));
-    }
-    // ---------------------------------------------------------
-
-    document.getElementById('btnJoin').addEventListener('click', entraNellaStanza);
+        // --- INIZIO PARTE 2 ---
+    document.getElementById('btnStart').addEventListener('click', avviaPeer);
+    document.getElementById('btnConnect').addEventListener('click', connettiPeer);
     document.getElementById('btnSendText').addEventListener('click', inviaTesto);
     document.getElementById('btnSendFile').addEventListener('click', inviaFile);
 
-    async function entraNellaStanza() {
-      const room = document.getElementById('roomName').value.trim();
-      const pass = document.getElementById('secretKey').value;
-      if (!room || !pass) return alert("Inserisci sia il nome della stanza che la password!");
-
-      document.getElementById('btnJoin').disabled = true;
-      aggiornaStato("Generazione chiave AES-256...");
-
-      // Genera la chiave crittografica dalla password
-      cryptoKey = await derivaChiave(pass, room);
-      topic = 'webrtc-aes256/' + room;
-
-      aggiornaStato("Connessione al broker cifrato...");
-      mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
-
-      mqttClient.on('connect', () => {
-        aggiornaStato("In stanza (cifratura attiva). In attesa dell'altro PC...");
-        mqttClient.subscribe(topic);
-        inviaSegnale({ type: 'hello' });
-      });
-
-      mqttClient.on('error', (err) => {
-        aggiornaStato("Errore broker: " + err.message, "error");
-        document.getElementById('btnJoin').disabled = false;
-      });
-
-      mqttClient.on('message', async (t, message) => {
-        let msg;
-        try {
-          // Tenta di decifrare il messaggio: se la password è sbagliata, fallisce e lo ignora
-          msg = await decifraDati(message.toString());
-        } catch (e) {
-          return; // Messaggio non decifrabile (password errata o intruso)
-        }
-
-        if (msg.sender === clientId) return;
-
-        if (msg.type === 'hello') {
-          creaConnessioneWebRTC(true);
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          inviaSegnale({ type: 'offer', sdp: offer });
-        }
-
-        if (msg.type === 'offer') {
-          creaConnessioneWebRTC(false);
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          inviaSegnale({ type: 'answer', sdp: answer });
-        }
-
-        if (msg.type === 'answer') {
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-        }
-
-        if (msg.type === 'ice' && pc) {
-          try {
-            await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-          } catch (e) {}
-        }
-      });
-    }
-
-    async function inviaSegnale(dati) {
-      dati.sender = clientId;
-      const payloadCifrato = await cifraDati(dati);
-      mqttClient.publish(topic, payloadCifrato);
-    }
-
-    function creaConnessioneWebRTC(isCaller) {
-      if (pc) pc.close();
-      pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:://google.com' }]
-      });
-
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          inviaSegnale({ type: 'ice', candidate: event.candidate });
-        }
-      };
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-          aggiornaStato("Connessione persa. Ricarica la pagina.", "error");
-          document.getElementById('transferBox').style.display = 'none';
-        }
-      };
-
-      if (isCaller) {
-        dataChannel = pc.createDataChannel('scambio-dati');
-        configuraDataChannel(dataChannel);
-      } else {
-        pc.ondatachannel = (event) => {
-          dataChannel = event.channel;
-          configuraDataChannel(dataChannel);
-        };
+    function avviaPeer() {
+      if (typeof Peer === 'undefined') {
+        aggiornaStato("Errore: Libreria PeerJS non caricata.", "error");
+        return;
       }
+      const myId = document.getElementById('myId').value.trim();
+      if (!myId) return alert("Inserisci un nome per questo dispositivo!");
+
+      aggiornaStato("Connessione al server PeerJS...");
+      document.getElementById('btnStart').disabled = true;
+
+      peer = new Peer(myId);
+
+      peer.on('open', (id) => {
+        aggiornaStato(`Online come "${id}". In attesa di connessione...`);
+        document.getElementById('connectBox').style.display = 'block';
+      });
+
+      peer.on('connection', (incomingConn) => {
+        conn = incomingConn;
+        configuraConnessione(false);
+      });
+
+      peer.on('error', (err) => {
+        document.getElementById('btnStart').disabled = false;
+        aggiornaStato(`Errore (${err.type}): ${err.message}`, "error");
+      });
     }
 
-    function configuraDataChannel(channel) {
-      channel.binaryType = 'arraybuffer';
+    function connettiPeer() {
+      const remoteId = document.getElementById('remoteId').value.trim();
+      if (!remoteId) return alert("Inserisci il nome dell'altro dispositivo!");
 
-      channel.onopen = () => {
-        aggiornaStato("Connesso direttamente (Tunnel P2P blindato)!", "connected");
-        document.getElementById('transferBox').style.display = 'block';
-        if (mqttClient) mqttClient.end();
-      };
+      aggiornaStato(`Ricerca di "${remoteId}" in corso...`);
+      conn = peer.connect(remoteId, { reliable: true });
+      configuraConnessione(true);
+    }
 
+    function configuraConnessione(isCaller) {
+      const myPin = document.getElementById('pin').value;
+
+      conn.on('open', () => {
+        if (isCaller) conn.send({ type: 'auth', pin: myPin });
+      });
+
+      conn.on('data', (data) => {
+        if (data.type === 'auth') {
+          if (data.pin === myPin) {
+            isAuthenticated = true;
+            conn.send({ type: 'auth-ok' });
+            sbloccaInterfaccia();
+          } else {
+            alert("PIN errato!");
+            conn.close();
+          }
+          return;
+        }
+        if (data.type === 'auth-ok') {
+          isAuthenticated = true;
+          sbloccaInterfaccia();
+          return;
+        }
+        if (!isAuthenticated) return;
+
+        if (data.type === 'text') {
+          aggiungiLogTesto(data.content, false);
+        } else if (data.type === 'file-start') {
+          incomingFile = { name: data.name, mime: data.mime, size: data.size, receivedBytes: 0, chunks: [] };
+          aggiornaProgresso(0, `Ricezione ${data.name} (0%)...`);
+        } else if (data instanceof ArrayBuffer || data instanceof Uint8Array) {
+          incomingFile.chunks.push(data);
+          incomingFile.receivedBytes += data.byteLength;
+          const perc = Math.min(100, Math.round((incomingFile.receivedBytes / incomingFile.size) * 100));
+          aggiornaProgresso(perc, `Ricezione ${incomingFile.name}: ${perc}% (${formattaDim(incomingFile.receivedBytes)} / ${formattaDim(incomingFile.size)})`);
+
+          if (incomingFile.receivedBytes >= incomingFile.size) {
+            const url = URL.createObjectURL(new Blob(incomingFile.chunks, { type: incomingFile.mime }));
+            aggiungiLogFile(incomingFile.name, incomingFile.size, url, false);
+            incomingFile.chunks = [];
+            aggiornaProgresso(100, `Completato: ${incomingFile.name}`);
+          }
+        }
+      });
+
+      conn.on('close', () => {
+        isAuthenticated = false;
+        aggiornaStato("Connessione chiusa.");
+        document.getElementById('transferBox').style.display = 'none';
+      });
+    }
+
+    function sbloccaInterfaccia() {
+      aggiornaStato(`Connesso e cifrato con ${conn.peer}`, 'connected');
+      document.getElementById('connectBox').style.display = 'none';
+      document.getElementById('transferBox').style.display = 'block';
+    }
+
+    function inviaTesto() {
+      const text = document.getElementById('textInput').value;
+      if (!text || !conn) return;
+      conn.send({ type: 'text', content: text });
+      aggiungiLogTesto(text, true);
+      document.getElementById('textInput').value = '';
+    }
+
+    async function inviaFile() {
+      const fileInput = document.getElementById('fileInput');
+      const btnSend = document.getElementById('btnSendFile');
+      const file = fileInput.files[0];
+      if (!file || !conn) return;
+
+      btnSend.disabled = true;
+      conn.send({ type: 'file-start', name: file.name, mime: file.type, size: file.size });
+
+      let offset = 0;
+      const dc = conn.dataChannel;
+      while (offset < file.size) {
+        while (dc && dc.bufferedAmount > MAX_BUFFER) {
+          await new Promise(r => setTimeout(r, 10));
+        }
+        const buffer = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
+        conn.send(buffer);
+        offset += buffer.byteLength;
+        const perc = Math.min(100, Math.round((offset / file.size) * 100));
+        aggiornaProgresso(perc, `Invio ${file.name}: ${perc}% (${formattaDim(offset)} / ${formattaDim(file.size)})`);
+      }
+
+      aggiungiLogFile(file.name, file.size, null, true);
+      fileInput.value = '';
+      btnSend.disabled = false;
+    }
+
+    function pulisciLog() { if (logEl.textContent === "Nessun elemento ricevuto.") logEl.innerHTML = ""; }
+    function escapeHtml(s) { return s.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+
+    function aggiungiLogTesto(testo, inviato) {
+      pulisciLog();
+      const div = document.createElement('div');
+      div.className = 'item';
+      div.innerHTML = `<strong>${inviato ? 'Inviato:' : 'Ricevuto:'}</strong><br>${escapeHtml(testo)}<br>`;
+      const btn = document.createElement('button');
+      btn.className = 'copy-btn';
+      btn.textContent = 'Copia testo';
+      btn.onclick = () => navigator.clipboard.writeText(testo);
+      div.appendChild(btn);
+      logEl.prepend(div);
+    }
+
+    function aggiungiLogFile(nome, size, url, inviato) {
+      pulisciLog();
+      const div = document.createElement('div');
+      div.className = 'item';
+      div.innerHTML = inviato
+        ? `<strong>File inviato:</strong> ${escapeHtml(nome)} (${formattaDim(size)})`
+        : `<strong>File ricevuto:</strong> <a href="${url}" download="${escapeHtml(nome)}">Scarica ${escapeHtml(nome)} (${formattaDim(size)})</a>`;
+      logEl.prepend(div);
+    }
+  </script>
+</body>
+</html>
