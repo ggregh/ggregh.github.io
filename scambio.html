@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scambio Rapido File Grossi (Linux ↔ Mac)</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 600px;
+      margin: 40px auto;
+      padding: 20px;
+      background: #f4f6f8;
+      color: #222;
+    }
+    .card {
+      background: white;
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+      margin-bottom: 20px;
+    }
+    h2 { margin-top: 0; font-size: 1.2rem; }
+    input, textarea, button {
+      width: 100%;
+      padding: 10px;
+      margin: 8px 0;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      box-sizing: border-box;
+      font-size: 1rem;
+    }
+    button {
+      background: #0066cc;
+      color: white;
+      border: none;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover { background: #0052a3; }
+    button:disabled { background: #aaa; cursor: not-allowed; }
+    .status {
+      padding: 10px;
+      border-radius: 8px;
+      background: #eef2f5;
+      font-weight: 500;
+      margin-bottom: 15px;
+    }
+    .connected { background: #d4edda; color: #155724; }
+    .item {
+      background: #f9f9f9;
+      border-left: 4px solid #0066cc;
+      padding: 10px;
+      margin: 10px 0;
+      border-radius: 4px;
+      word-break: break-all;
+    }
+    .copy-btn {
+      width: auto;
+      padding: 4px 10px;
+      font-size: 0.85rem;
+      margin-top: 5px;
+      background: #444;
+    }
+    progress {
+      width: 100%;
+      height: 18px;
+      margin-top: 8px;
+    }
+    .progress-info {
+      font-size: 0.85rem;
+      color: #555;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h2>1. Configura questo dispositivo</h2>
+    <div id="status" class="status">Stato: Disconnesso</div>
+    
+    <input type="text" id="myId" placeholder="Il tuo nome (es. linux-casa)">
+    <input type="password" id="pin" placeholder="PIN segreto comune (es. 1234)" value="1234">
+    <button id="btnStart" onclick="avviaPeer()">Attiva Dispositivo</button>
+  </div>
+
+  <div class="card" id="connectBox" style="display:none;">
+    <h2>2. Connetti all'altro dispositivo</h2>
+    <input type="text" id="remoteId" placeholder="Nome dell'altro PC (es. mac-ufficio)">
+    <button onclick="connettiPeer()">Connetti</button>
+  </div>
+
+  <div class="card" id="transferBox" style="display:none;">
+    <h2>3. Invia Testo o File Grossi</h2>
+    <textarea id="textInput" rows="2" placeholder="Scrivi o incolla un link/testo..."></textarea>
+    <button onclick="inviaTesto()">Invia Testo</button>
+    
+    <hr style="margin: 20px 0; border: 0; border-top: 1px solid #eee;">
+    
+    <input type="file" id="fileInput">
+    <button id="btnSendFile" onclick="inviaFile()">Invia File</button>
+
+    <div id="progressContainer" style="display:none; margin-top:15px;">
+      <progress id="progressBar" value="0" max="100"></progress>
+      <div id="progressText" class="progress-info">0%</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Cronologia scambi</h2>
+    <div id="log">Nessun elemento ricevuto.</div>
+  </div>
+
+  <script>
+    let peer = null;
+    let conn = null;
+    let isAuthenticated = false;
+
+    // Dimensione pacchetto: 64 KB (ottimale per WebRTC)
+    const CHUNK_SIZE = 64 * 1024; 
+    // Soglia massima coda di rete: 1 MB (evita crash della RAM durante l'invio)
+    const MAX_BUFFER = 1024 * 1024; 
+
+    // Variabili per riassemblare il file in arrivo
+    let incomingFile = {
+      name: '',
+      mime: '',
+      size: 0,
+      receivedBytes: 0,
+      chunks: []
+    };
+
+    const statusEl = document.getElementById('status');
+    const logEl = document.getElementById('log');
+
+    function aggiornaStato(testo, connesso = false) {
+      statusEl.textContent = "Stato: " + testo;
+      statusEl.className = connesso ? "status connected" : "status";
+    }
+
+    function aggiornaProgresso(percentuale, testo) {
+      const container = document.getElementById('progressContainer');
+      const bar = document.getElementById('progressBar');
+      const label = document.getElementById('progressText');
+      
+      container.style.display = 'block';
+      bar.value = percentuale;
+      label.textContent = testo;
+    }
+
+    function formattaDimensione(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    // 1. Registra questo browser sulla rete PeerJS
+    function avviaPeer() {
+      const myId = document.getElementById('myId').value.trim();
+      if (!myId) return alert("Inserisci un nome per questo dispositivo!");
+
+      peer = new Peer(myId);
+
+      peer.on('open', (id) => {
+        aggiornaStato(`Online come "${id}". In attesa di connessione...`);
+        document.getElementById('btnStart').disabled = true;
+        document.getElementById('connectBox').style.display = 'block';
+      });
+
+      peer.on('connection', (incomingConn) => {
+        conn = incomingConn;
+        configuraConnessione(false);
+      });
+
+      peer.on('error', (err) => {
+        aggiornaStato("Errore: " + err.type);
+      });
+    }
+
+    // 2. Avvia la chiamata verso l'altro PC
+    function connettiPeer() {
+      const remoteId = document.getElementById('remoteId').value.trim();
+      if (!remoteId) return alert("Inserisci il nome dell'altro dispositivo!");
+
+      // reliable: true garantisce che nessun pacchetto vada perso
+      conn = peer.connect(remoteId, { reliable: true });
+      configuraConnessione(true);
+    }
+
+    // 3. Gestisce sicurezza (PIN) e ricezione dati a pacchetti
+    function configuraConnessione(isCaller) {
+      const myPin = document.getElementById('pin').value;
+
+      conn.on('open', () => {
+        if (isCaller) {
+          conn.send({ type: 'auth', pin: myPin });
+        }
+      });
+
+      conn.on('data', (data) => {
+        // Verifica del PIN
+        if (data.type === 'auth') {
+          if (data.pin === myPin) {
+            isAuthenticated = true;
+            conn.send({ type: 'auth-ok' });
+            sbloccaInterfaccia();
+          } else {
+            alert("Tentativo di connessione con PIN errato bloccato!");
+            conn.close();
+          }
+          return;
+        }
+
+        if (data.type === 'auth-ok') {
+          isAuthenticated = true;
+          sbloccaInterfaccia();
+          return;
+        }
+
+        if (!isAuthenticated) return;
+
+        // Ricezione Testo
+        if (data.type === 'text') {
+          aggiungiLogTesto(data.content, false);
+          return;
+        }
+
+        // Inizio ricezione di un file grande (Metadati)
+        if (data.type === 'file-start') {
+          incomingFile = {
+            name: data.name,
+            mime: data.mime,
+            size: data.size,
+            receivedBytes: 0,
+            chunks: []
+          };
+          aggiornaProgresso(0, `Ricezione di ${data.name} (0%)...`);
+          return;
+        }
+
+        // Ricezione di un singolo pacchetto binario (ArrayBuffer)
+        if (data instanceof ArrayBuffer || data instanceof Uint8Array) {
+          incomingFile.chunks.push(data);
+          incomingFile.receivedBytes += data.byteLength;
+
+          const perc = Math.min(100, Math.round((incomingFile.receivedBytes / incomingFile.size) * 100));
+          aggiornaProgresso(perc, `Ricezione ${incomingFile.name}: ${perc}% (${formattaDimensione(incomingFile.receivedBytes)} / ${formattaDimensione(incomingFile.size)})`);
+
+          // Se abbiamo ricevuto tutti i byte, ricomponiamo il file
+          if (incomingFile.receivedBytes >= incomingFile.size) {
+            const blob = new Blob(incomingFile.chunks, { type: incomingFile.mime });
+            const url = URL.createObjectURL(blob);
+            aggiungiLogFile(incomingFile.name, incomingFile.size, url, false);
+            
+            // Svuota la RAM
+            incomingFile.chunks = []; 
+            aggiornaProgresso(100, `Completato: ${incomingFile.name}`);
+          }
+        }
+      });
+
+      conn.on('close', () => {
+        isAuthenticated = false;
+        aggiornaStato("Connessione chiusa.");
+        document.getElementById('transferBox').style.display = 'none';
+      });
+    }
+
+    function sbloccaInterfaccia() {
+      aggiornaStato(`Connesso e cifrato con ${conn.peer}`, true);
+      document.getElementById('connectBox').style.display = 'none';
+      document.getElementById('transferBox').style.display = 'block';
+    }
+
+    // 4. Invio Testo
+    function inviaTesto() {
+      const text = document.getElementById('textInput').value;
+      if (!text || !conn) return;
+
+      conn.send({ type: 'text', content: text });
+      aggiungiLogTesto(text, true);
+      document.getElementById('textInput').value = '';
+    }
+
+    // 5. Invio File a pacchetti (Chunking + Controllo di flusso)
+    async function inviaFile() {
+      const fileInput = document.getElementById('fileInput');
+      const btnSend = document.getElementById('btnSendFile');
+      const file = fileInput.files[0];
+      if (!file || !conn) return;
+
+      btnSend.disabled = true;
+
+      // 1. Invia prima i dettagli del file (nome, dimensione, tipo)
+      conn.send({
+        type: 'file-start',
+        name: file.name,
+        mime: file.type,
+        size: file.size
+      });
+
+      let offset = 0;
+      const dataChannel = conn.dataChannel; // Canale WebRTC sottostante
+
+      // 2. Ciclo di lettura e invio a fette da 64 KB
+      while (offset < file.size) {
+        // Se il buffer di rete è pieno (> 1 MB), aspetta 10ms prima di inviare altri dati
+        while (dataChannel && dataChannel.bufferedAmount > MAX_BUFFER) {
